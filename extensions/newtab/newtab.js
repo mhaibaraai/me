@@ -4,12 +4,16 @@ const START_URL = `${START_ORIGIN}/start`
 const BOOKMARKS_URL = `${START_ORIGIN}/api/bookmarks.json`
 const CACHE_KEY = 'bookmarks'
 const TIMEOUT_MS = 3000
+const STATUS_LOADING = '缓存书签 · 正在连接起始页'
+const STATUS_OFFLINE = '离线模式 · 显示缓存书签'
 
 const frame = document.getElementById('start')
 const fallback = document.getElementById('fallback')
 const container = document.getElementById('categories')
+const statusEl = document.getElementById('status')
 
 let ready = false
+let cacheShown = false
 let fallbackTimer
 
 function isHttpUrl(value) {
@@ -20,7 +24,7 @@ function isHttpUrl(value) {
   }
 }
 
-function renderFallback(data) {
+function renderFallback(data, label) {
   const categories = Array.isArray(data?.categories) ? data.categories : []
   const sections = categories.map((category) => {
     const section = document.createElement('section')
@@ -43,7 +47,7 @@ function renderFallback(data) {
   })
 
   container.replaceChildren(...sections)
-  frame.hidden = true
+  statusEl.textContent = label
   fallback.hidden = false
 }
 
@@ -53,8 +57,18 @@ function showFrame() {
     clearTimeout(fallbackTimer)
     fallbackTimer = undefined
   }
+  frame.classList.add('is-ready')
   fallback.hidden = true
-  frame.hidden = false
+}
+
+async function readCachedBookmarks() {
+  try {
+    const stored = await chrome.storage.local.get(CACHE_KEY)
+    return stored[CACHE_KEY] ?? null
+  } catch (error) {
+    console.warn('[newtab] 读取本地缓存失败：', error)
+    return null
+  }
 }
 
 async function fetchBookmarks() {
@@ -71,19 +85,32 @@ async function fetchBookmarks() {
 
 async function showOfflineFallback() {
   if (ready) return
-  const cached = await chrome.storage.local.get(CACHE_KEY)
-  if (cached[CACHE_KEY]) {
-    renderFallback(cached[CACHE_KEY])
+
+  if (cacheShown) {
+    statusEl.textContent = STATUS_OFFLINE
+    return
+  }
+
+  frame.classList.remove('is-ready')
+
+  const cached = await readCachedBookmarks()
+  if (ready) return
+  if (cached) {
+    cacheShown = true
+    renderFallback(cached, STATUS_OFFLINE)
     return
   }
 
   try {
     const data = await fetchBookmarks()
     await chrome.storage.local.set({ [CACHE_KEY]: data })
-    if (!ready) renderFallback(data)
+    if (!ready) {
+      cacheShown = true
+      renderFallback(data, STATUS_OFFLINE)
+    }
   } catch (error) {
     console.warn('[newtab] 站点不可用且无本地缓存：', error)
-    renderFallback({ categories: [] })
+    if (!ready) renderFallback({ categories: [] }, STATUS_OFFLINE)
   }
 }
 
@@ -114,8 +141,19 @@ frame.addEventListener('error', () => {
   showOfflineFallback()
 })
 
-fallbackTimer = setTimeout(() => {
-  showOfflineFallback()
-}, TIMEOUT_MS)
+;(async () => {
+  frame.src = START_URL
+  fallbackTimer = setTimeout(() => {
+    showOfflineFallback()
+  }, TIMEOUT_MS)
 
-frame.src = START_URL
+  const cached = await readCachedBookmarks()
+  if (ready) return
+
+  if (cached) {
+    cacheShown = true
+    renderFallback(cached, STATUS_LOADING)
+  } else {
+    frame.classList.add('is-ready')
+  }
+})()
