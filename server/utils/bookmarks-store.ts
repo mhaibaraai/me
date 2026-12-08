@@ -3,17 +3,9 @@ import { queryCollection } from '@nuxt/content/server'
 import { z } from 'zod'
 import type { BookmarksSnapshot, StoredBookmarkCategory } from '~~/shared/schemas/bookmarks'
 import { bookmarksSnapshotSchema, storedBookmarkCategorySchema } from '~~/shared/schemas/bookmarks'
+import type { D1DatabaseLike } from './d1-session'
+import { isMissingTableError, openReadSession } from './d1-session'
 import { normalizeSeedCategories } from '~~/shared/utils/bookmarks-mutations'
-
-interface D1PreparedStatementLike {
-  bind: (...values: unknown[]) => D1PreparedStatementLike
-  first: <T = Record<string, unknown>>() => Promise<T | null>
-  run: () => Promise<{ success: boolean, meta?: { changes?: number } }>
-}
-
-interface D1DatabaseLike {
-  prepare: (query: string) => D1PreparedStatementLike
-}
 
 interface StoredRow {
   data: string
@@ -72,17 +64,32 @@ function parseRow(row: StoredRow): BookmarksSnapshot {
   })
 }
 
-async function readD1Snapshot(event: H3Event, db: D1DatabaseLike, ownerId: string): Promise<BookmarksSnapshot> {
-  await ensureTable(db)
+async function selectRow(reader: Pick<D1DatabaseLike, 'prepare'>, ownerId: string): Promise<StoredRow | null> {
+  try {
+    return await reader
+      .prepare('SELECT data, version, updated_at FROM bookmark_store WHERE owner_id = ?')
+      .bind(ownerId)
+      .first<StoredRow>()
+  } catch (error) {
+    if (isMissingTableError(error)) return null
+    throw error
+  }
+}
 
-  const existing = await db
-    .prepare('SELECT data, version, updated_at FROM bookmark_store WHERE owner_id = ?')
-    .bind(ownerId)
-    .first<StoredRow>()
+async function readD1Snapshot(
+  event: H3Event,
+  db: D1DatabaseLike,
+  ownerId: string,
+  mode: 'replica' | 'primary' = 'primary'
+): Promise<BookmarksSnapshot> {
+  const reader = mode === 'replica' ? openReadSession(db) : db
+  const existing = await selectRow(reader, ownerId)
 
   if (existing) {
     return parseRow(existing)
   }
+
+  await ensureTable(db)
 
   const seeded = await seedFromContent(event)
   const now = new Date().toISOString()
@@ -127,7 +134,7 @@ async function readStorageSnapshot(event: H3Event, ownerId: string): Promise<Boo
 export async function getBookmarksSnapshot(event: H3Event, ownerId = DEFAULT_OWNER_ID): Promise<BookmarksSnapshot> {
   const db = getD1Database(event)
   if (db) {
-    return await readD1Snapshot(event, db, ownerId)
+    return await readD1Snapshot(event, db, ownerId, 'replica')
   }
   return await readStorageSnapshot(event, ownerId)
 }

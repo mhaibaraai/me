@@ -1,6 +1,6 @@
 # YiXuan Start（Chrome 新标签页扩展）
 
-用 [mhaibaraai.me/start](https://mhaibaraai.me/start) 替换 Chrome 新标签页。打开新标签页时先拉取书签 JSON 并缓存，站点可达则全屏加载起始页，离线或超时则用缓存渲染极简书签列表。
+用 [mhaibaraai.me/start](https://mhaibaraai.me/start) 替换 Chrome 新标签页。打开新标签页时立即用本地缓存渲染书签，同时后台加载起始页，就绪后无缝切换；离线或超时则保留缓存列表。
 
 ## 安装
 
