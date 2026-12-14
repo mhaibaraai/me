@@ -27,11 +27,20 @@ export type BookmarksStorageMode = 'cloud' | 'local' | 'readonly'
 
 export function notifyParentBookmarksSync(categories: readonly StoredBookmarkCategory[], updatedAt: string) {
   if (!import.meta.client || window.parent === window) return
-  window.parent.postMessage({
-    type: 'yixuan:bookmarks-sync',
-    updatedAt,
-    categories: filterBookmarks(categories, { includeUnlisted: true })
-  }, '*')
+  // The extension's offline view needs plain data that postMessage can clone.
+  const offlineCategories = filterBookmarks(categories, { includeUnlisted: true }).map(category => ({
+    title: category.title,
+    items: category.items.map(({ title, url }) => ({ title, url }))
+  }))
+  try {
+    window.parent.postMessage({
+      type: 'yixuan:bookmarks-sync',
+      updatedAt,
+      categories: offlineCategories
+    }, '*')
+  } catch (error) {
+    console.warn('[bookmarks] 无法同步新标签页缓存', error)
+  }
 }
 
 export function useBookmarksManager(remoteSnapshot: Ref<BookmarksSnapshot | null | undefined>, options: { includeUnlisted?: boolean } = {}) {
